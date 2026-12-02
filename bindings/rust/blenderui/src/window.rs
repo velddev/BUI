@@ -2178,6 +2178,11 @@ impl Window {
                 }
             }
             sys::BK_EV_MOTION | sys::BK_EV_ENTER => {
+                let (x, y) = match ev.kind {
+                    sys::BK_EV_ENTER if self.pointer.0 < 0.0 => return,
+                    sys::BK_EV_ENTER => self.pointer,
+                    _ => (x, y),
+                };
                 self.pointer = (x, y);
                 // out of the dead zone from stillness: the next frame starts moving
                 if let Some(a) = &mut self.autoscroll
