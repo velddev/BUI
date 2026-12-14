@@ -98,6 +98,32 @@ fn heights_changing_above_the_viewport_do_not_move_it() {
 }
 
 #[test]
+fn an_anchor_read_from_one_list_lands_exactly_in_a_fresh_unmeasured_one() {
+    let messages = || {
+        let mut m = synth::messages(0, 3000);
+        m[1500].media_h = 600;
+        m[1500].text = "a picture".into();
+        m
+    };
+    let opts = Options { start_at_end: true, stick_to_bottom: true, ..Options::default() };
+    for off in [7.5, 400.0] {
+        let mut c = ChatList::from_messages(messages(), Palette::blender_dark(), 600.0, 400.0, opts);
+        c.view.jump_to(1500, Align::Start);
+        c.layout(&mut tw);
+        c.view.scroll_by(off);
+        c.layout(&mut tw);
+        assert_eq!(c.view.anchor_px(), Some((1500, off)), "inside the picture");
+        let shown: Vec<_> = c.view.placed().iter().map(|p| (p.item, p.y)).collect();
+        let mut fresh = ChatList::from_messages(messages(), Palette::blender_dark(), 600.0, 400.0, opts);
+        fresh.view.anchor_to(1500, off);
+        fresh.layout(&mut tw);
+        assert_eq!(fresh.view.anchor_px(), Some((1500, off)), "kept past the picture's small estimate");
+        assert_eq!(fresh.view.placed().iter().map(|p| (p.item, p.y)).collect::<Vec<_>>(), shown);
+        assert!(!fresh.view.at_bottom());
+    }
+}
+
+#[test]
 fn prepending_history_does_not_jump() {
     let mut c = ChatList::from_messages(synth::messages(1000, 3000), Palette::blender_dark(), 600.0, 400.0, Options::default());
     c.view.jump_to(500, Align::Start);

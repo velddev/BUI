@@ -82,8 +82,10 @@ impl ListView {
         }
         let Pos::Anchor { item, off } = self.pos else { return (0, 0) };
         let item = item.min(self.index.len().saturating_sub(1));
-        let h = self.index.height_of(item).map_or(0, |(h, _)| u64::from(h.units()));
-        let off = off.min(h);
+        let off = match self.index.height_of(item) {
+            Some((h, true)) => off.min(u64::from(h.units())),
+            Some(_) | None => off,
+        };
         self.pos = Pos::Anchor { item, off };
         (item, off)
     }

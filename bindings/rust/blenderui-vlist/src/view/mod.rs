@@ -303,6 +303,14 @@ impl ListView {
         }
     }
 
+    /// Put the top of the viewport `off_px` px into `item`: the place
+    /// [`ListView::anchor_px`] read, restored exactly even before `item` is measured.
+    pub fn anchor_to(&mut self, item: usize, off_px: f64) {
+        self.goal = None;
+        self.pending = 0.0;
+        self.pos = Pos::Anchor { item, off: px_to_units(off_px) };
+    }
+
     /// Bring `item` to `align` in the viewport. The target is re-aimed each
     /// frame until it is measured, so estimates between here and there
     /// cannot leave it off.
