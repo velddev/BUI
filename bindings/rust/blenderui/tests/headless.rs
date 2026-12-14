@@ -986,6 +986,52 @@ fn a_backdrop_can_pass_a_press_through_to_what_lies_under_it() {
     });
 }
 
+struct Dragged {
+    heard: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+}
+
+impl Render for Dragged {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (h1, h2, h3, h4) = (self.heard.clone(), self.heard.clone(), self.heard.clone(), self.heard.clone());
+        body()
+            .m_0()
+            .on_mouse_move(move |e: &MouseMoveEvent, _, _| h2.borrow_mut().push(format!("move {} {:?}", e.position.x.0, e.pressed_button)))
+            .on_mouse_up(MouseButton::Left, move |e: &MouseUpEvent, _, _| h3.borrow_mut().push(format!("up {}", e.position.x.0)))
+            .child(
+                div().id("knob").w(px(40.0)).h(px(40.0))
+                    .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, _| h1.borrow_mut().push(format!("down {}", e.position.x.0)))
+                    .on_click(move |_, _, _| h4.borrow_mut().push("click".to_string())),
+            )
+    }
+}
+
+#[test]
+fn a_left_press_moves_held_and_lets_go_in_steps_with_frames_between() {
+    Application::headless().run(|cx| {
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let heard_after = heard.clone();
+        let win = open(cx, 200.0, 100.0, Dragged { heard: heard.clone() });
+        let id = win.id;
+        cx.draw(id);
+        cx.simulate_left(id, 20.0, 20.0, true);
+        cx.draw(id);
+        cx.simulate_held_move(id, 90.0, 20.0);
+        cx.draw(id);
+        cx.simulate_held_move(id, 150.0, 20.0);
+        cx.draw(id);
+        cx.simulate_left(id, 150.0, 20.0, false);
+        let heard = std::mem::take(&mut *heard.borrow_mut());
+        let held: Vec<&String> = heard.iter().filter(|h| h.contains("Some(Left)")).collect();
+        assert_eq!(heard.first().map(String::as_str), Some("move 20 None"), "{heard:?}");
+        assert!(heard.contains(&"down 20".to_string()) && heard.last().map(String::as_str) == Some("up 150"), "{heard:?}");
+        assert!(held.iter().any(|h| h.starts_with("move 90")) && held.iter().any(|h| h.starts_with("move 150")), "moves while held say so: {heard:?}");
+        assert!(!heard.contains(&"click".to_string()), "let go away from the knob: no click");
+        cx.simulate_left(id, 20.0, 20.0, true);
+        cx.simulate_left(id, 20.0, 20.0, false);
+        assert!(heard_after.borrow().contains(&"click".to_string()), "pressed and let go on it: a click");
+    });
+}
+
 struct Listed;
 
 impl Render for Listed {

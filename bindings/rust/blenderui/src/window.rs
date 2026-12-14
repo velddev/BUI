@@ -782,6 +782,27 @@ impl App {
         });
     }
 
+    /// Press (`down`) or release the left button at (x, y), as a host does (the pointer
+    /// moves there first). With [`simulate_held_move`](Self::simulate_held_move) between,
+    /// a drag goes step by step, frames drawn in between as a host draws them.
+    pub fn simulate_left(&mut self, window: WindowId, x: f32, y: f32, down: bool) {
+        self.simulate_mouse_move(window, x, y);
+        self.input(window, |ctx, s| unsafe {
+            if down {
+                sys::BK_press(ctx, (x * s) as c_int, (y * s) as c_int, 0);
+            } else {
+                sys::BK_release(ctx, (x * s) as c_int, (y * s) as c_int, sys::BK_BUTTON1);
+            }
+        });
+    }
+
+    /// Move the pointer to (x, y) with the left button held, as a drag's motion.
+    pub fn simulate_held_move(&mut self, window: WindowId, x: f32, y: f32) {
+        self.input(window, |ctx, s| unsafe {
+            sys::BK_motion(ctx, (x * s) as c_int, (y * s) as c_int, sys::BK_BUTTON1);
+        });
+    }
+
     /// Press (`down`) or release the middle button at (x, y), as a host does (the pointer
     /// moves there first).
     pub fn simulate_middle(&mut self, window: WindowId, x: f32, y: f32, down: bool) {
