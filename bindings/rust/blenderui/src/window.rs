@@ -777,6 +777,74 @@ impl App {
         self.flush();
     }
 
+    /// Build `id`'s element tree as data ([`crate::built::Built`]): the view
+    /// renders as for a frame, and nothing is laid out, painted or flushed. Tests
+    /// read what a window shows (elements, ids, classes, text) without a frame.
+    pub fn build_only(&mut self, id: WindowId) -> crate::built::Built {
+        self.with_window(id.0, |w, app| w.build_only(app)).flatten().map(crate::built::Built::of).unwrap_or_default()
+    }
+
+    /// Click the element with `.id(element)` in `built` (from [`App::build_only`]
+    /// of `window`): its mouse-down, mouse-up and click listeners and its
+    /// ancestors' hear it, in that order, as a press on it would, with no layout and
+    /// no hit test (the position is its middle in the last frame laid out, if any).
+    /// False when none heard it.
+    pub fn click_built(&mut self, window: WindowId, built: &crate::built::Built, element: &str) -> bool {
+        let Some(at) = built.find(element) else { return false };
+        let (x, y) = self.window(window)
+            .and_then(|w| w.frame.as_ref())
+            .and_then(|f| f.by_key().get(&id_key(element)).map(|&i| f.nodes[i].bounds))
+            .map_or((0.0, 0.0), |b| (b.origin.x + b.size.width / 2.0, b.origin.y + b.size.height / 2.0));
+        let position = point(px(x), px(y));
+        let down = MouseDownEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: 1 };
+        let up = MouseUpEvent { button: MouseButton::Left, position, modifiers: Modifiers::default() };
+        let pressed = self.heard_built(window, built, at, |l| l.mouse_down.iter()
+            .filter(|(b, _)| b.is_none_or(|b| b == MouseButton::Left))
+            .map(|(_, f)| &**f as &dyn Fn(&MouseDownEvent, &mut Window, &mut App)).collect(), &down);
+        let released = self.heard_built(window, built, at, |l| l.mouse_up.iter()
+            .filter(|(b, _)| b.is_none_or(|b| b == MouseButton::Left))
+            .map(|(_, f)| &**f as &dyn Fn(&MouseUpEvent, &mut Window, &mut App)).collect(), &up);
+        let clicked = self.heard_built(window, built, at, |l| l.click.iter().map(|f| &**f as &dyn Fn(&ClickEvent, &mut Window, &mut App)).collect(), &ClickEvent { down, up });
+        pressed || released || clicked
+    }
+
+    /// Press `keystroke` in `built` (from [`App::build_only`] of `window`): the
+    /// focused element's key listeners and its ancestors' hear it (the root's when
+    /// nothing in the tree has the focus), with no layout. False when none heard it.
+    pub fn key_built(&mut self, window: WindowId, built: &crate::built::Built, keystroke: Keystroke) -> bool {
+        let focused = self.window(window).and_then(|w| w.focused_id().map(str::to_owned));
+        let at = focused.and_then(|f| built.find(&f)).unwrap_or(0);
+        if built.nodes.is_empty() {
+            return false;
+        }
+        let e = KeyDownEvent { keystroke };
+        self.heard_built(window, built, at, |l| l.key_down.iter().map(|f| &**f as &dyn Fn(&KeyDownEvent, &mut Window, &mut App)).collect(), &e)
+    }
+
+    fn heard_built<E>(&mut self, window: WindowId, built: &crate::built::Built, at: usize,
+                      pick: impl for<'l> Fn(&'l crate::element::Listeners) -> Vec<&'l dyn Fn(&E, &mut Window, &mut App)>, e: &E) -> bool {
+        self.with_window(window.0, |w, app| {
+            let mut heard = false;
+            app.propagate = true;
+            let mut cur = Some(at);
+            'up: while let Some(i) = cur {
+                if let Some(ls) = built.nodes[i].listeners.as_deref() {
+                    for l in pick(ls) {
+                        heard = true;
+                        l(e, w, app);
+                        if !app.propagate {
+                            break 'up;
+                        }
+                    }
+                }
+                cur = built.nodes[i].parent;
+            }
+            app.propagate = true;
+            heard
+        })
+        .unwrap_or(false)
+    }
+
     /// Render what changed since the last [`App::draw`] into the same pixels
     /// and say where it drew (device-pixel rectangles x, y, w, h; empty when
     /// nothing changed).
@@ -1941,6 +2009,26 @@ impl Window {
         // that rendered by its last bounds (a virtual list) was placed elsewhere
         let again = self.caches.after_layout(&frame) | self.moved_since_render(&frame);
         Some((frame, animating, again))
+    }
+
+    /// Render the view into its element tree, deferred elements resolved, and
+    /// lay nothing out: the window keeps its last frame and owes the next one.
+    fn build_only(&mut self, app: &mut App) -> Option<AnyElement> {
+        let view = self.view.take()?;
+        self.sized_by.clear();
+        self.bars.lists.clear();
+        let root = {
+            let _s = span(Phase::Render);
+            crate::hooks::begin(self.id);
+            let mut root = view(self, app);
+            crate::element::resolve_deferred(&mut root, self, app);
+            root
+        };
+        if self.view.is_none() {
+            self.view = Some(view);
+        }
+        crate::hooks::end();
+        Some(root)
     }
 
     /// Whether an element that rendered by where it was last laid out

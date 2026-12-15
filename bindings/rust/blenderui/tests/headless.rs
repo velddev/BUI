@@ -1,6 +1,7 @@
 //! Off-screen windows: layout, painting and interaction end to end.
 
 use blenderui::prelude::*;
+use blenderui::prof;
 
 fn pixel(img: &(usize, usize, Vec<u32>), x: usize, y: usize) -> u32 {
     img.2[y * img.0 + x]
@@ -1153,5 +1154,54 @@ fn waiting_for_pending_work_runs_it_as_soon_as_it_comes() {
         assert!(cx.wait_pending(std::time::Duration::from_secs(600)), "the work came");
         assert!(worker.join().unwrap(), "the app took it");
         assert!(cx.try_global::<Ran>().is_some(), "and ran it");
+    });
+}
+
+struct Tally {
+    clicks: u32,
+    keys: Vec<String>,
+}
+
+impl Render for Tally {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        body()
+            .id("root")
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                this.keys.push(e.keystroke.key.clone());
+                cx.notify();
+            }))
+            .child(div().id("title").class("head big").child("Clicked ").child(format!("{} times", self.clicks)))
+            .child(div().id("row").class("row").child(div().id("plus").class("button").child("Add one").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.clicks += 1;
+                cx.notify();
+            }))))
+    }
+}
+
+#[test]
+fn a_view_builds_its_element_tree_as_data_with_nothing_laid_out_or_painted() {
+    Application::headless().run(|cx| {
+        let win = open(cx, 200.0, 100.0, Tally { clicks: 0, keys: Vec::new() });
+        prof::count_phases(true);
+        let before = prof::phase_times();
+        let built = cx.build_only(win.id);
+        let spent = prof::phase_times() - before;
+        assert_eq!((spent.layout, spent.paint, spent.widgets), (0.0, 0.0, 0.0), "built, not laid out or painted: {spent:?}");
+        assert_eq!(built.text_of("title").as_deref(), Some("Clicked 0 times"));
+        let title = built.node("title").unwrap();
+        assert!(title.has_class("head") && title.has_class("big") && title.tag == "div");
+        let (row, plus) = (built.find("row").unwrap(), built.find("plus").unwrap());
+        assert!(built.is_under(plus, row) && built.node("plus").unwrap().clickable() && !title.clickable());
+        assert_eq!(built.with_class("button").count(), 1);
+        assert!(!built.has("nothing"));
+        assert!(cx.click_built(win.id, &built, "plus"), "the click is heard");
+        assert!(!cx.click_built(win.id, &built, "title"), "nothing hears a click there");
+        let built = cx.build_only(win.id);
+        assert_eq!(built.text_of("title").as_deref(), Some("Clicked 1 times"), "the view changed and built again");
+        let esc = Keystroke { key: "Escape".into(), key_char: None, modifiers: Modifiers::default() };
+        assert!(cx.key_built(win.id, &built, esc), "the root hears a key when nothing has the focus");
+        assert_eq!(win.root().read(cx).keys, ["Escape"]);
+        assert_eq!(prof::phase_times().layout - before.layout, 0.0, "still nothing laid out");
+        prof::count_phases(false);
     });
 }
