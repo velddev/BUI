@@ -17,6 +17,10 @@ pub(crate) fn break_mode(c: &Computed) -> u8 {
     if c.break_all { BREAK_ALL } else if c.wrap_anywhere { BREAK_ANYWHERE } else { 0 }
 }
 
+pub(crate) fn break_segments(word: &str) -> impl Iterator<Item = &str> {
+    word.split_inclusive(['-', '/', '_', '.', '\u{2010}', '\u{2013}'])
+}
+
 pub(crate) const BREAK_ANYWHERE: u8 = 1;
 pub(crate) const BREAK_ALL: u8 = 2;
 
@@ -209,13 +213,23 @@ impl TextCache {
                     out.push(std::mem::take(&mut line));
                 }
                 if brk == BREAK_ANYWHERE && self.width(word, size, flags) > max {
-                    for ch in word.chars() {
-                        let mut t = line.clone();
-                        t.push(ch);
-                        if self.width(&t, size, flags) > max && !line.is_empty() {
-                            out.push(std::mem::replace(&mut line, ch.to_string()));
-                        } else {
-                            line = t;
+                    for seg in break_segments(word) {
+                        let joined = format!("{line}{seg}");
+                        if self.width(&joined, size, flags) <= max {
+                            line = joined;
+                            continue;
+                        }
+                        if !line.is_empty() {
+                            out.push(std::mem::take(&mut line));
+                        }
+                        for ch in seg.chars() {
+                            let mut t = line.clone();
+                            t.push(ch);
+                            if self.width(&t, size, flags) > max && !line.is_empty() {
+                                out.push(std::mem::replace(&mut line, ch.to_string()));
+                            } else {
+                                line = t;
+                            }
                         }
                     }
                 } else {
@@ -370,6 +384,32 @@ pub(crate) fn bidi_visual(s: &str, rtl: bool, override_: bool) -> Option<String>
     };
     let out: String = order.iter().map(|&k| if levels[k] % 2 == 1 { mirror(chars[k]) } else { chars[k] }).collect();
     (out != s).then_some(out)
+}
+
+#[cfg(test)]
+mod wrap_tests {
+    use super::{break_segments, TextCache, BREAK_ANYWHERE};
+
+    #[test]
+    fn a_word_breaks_after_hyphens_slashes_underscores_and_dots() {
+        assert_eq!(break_segments("a-b/c_d.e-").collect::<Vec<_>>(), ["a-", "b/", "c_", "d.", "e-"]);
+        assert_eq!(break_segments("plain").collect::<Vec<_>>(), ["plain"]);
+    }
+
+    #[test]
+    fn overflow_wrap_tries_break_points_before_cutting_anywhere() {
+        let mut tc = TextCache::default();
+        let max = tc.width("a-project-whose-", 10.0, 0) + 0.5;
+        let lines = tc.wrap("a-project-whose-name-goes-on-far-longer", 10.0, 0, max, BREAK_ANYWHERE);
+        assert_eq!(lines[0], "a-project-whose-");
+        assert_eq!(lines.concat(), "a-project-whose-name-goes-on-far-longer");
+        assert!(lines[..lines.len() - 1].iter().all(|l| l.ends_with('-')), "{lines:?}");
+        let cut = tc.wrap("ab-cccccccccccccccccccccc-d", 10.0, 0, max, BREAK_ANYWHERE);
+        assert_eq!(cut[0], "ab-", "{cut:?}");
+        assert!(cut.len() >= 3 && cut.concat() == "ab-cccccccccccccccccccccc-d", "{cut:?}");
+        let short = tc.wrap("go on-and on", 10.0, 0, max, BREAK_ANYWHERE);
+        assert_eq!(short, ["go on-and on"]);
+    }
 }
 
 #[cfg(test)]

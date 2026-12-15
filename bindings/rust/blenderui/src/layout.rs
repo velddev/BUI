@@ -2054,18 +2054,28 @@ impl<'a> Builder<'a> {
                     out.push((a, b, trailing, brk));
                     continue;
                 }
-                let mut start = a;
-                let mut acc = String::new();
-                for (o, ch) in piece.char_indices() {
-                    acc.push(ch);
-                    if self.text.width(&acc, size, flags) > max && acc.chars().count() > 1 {
-                        out.push((start, a + o, false, false));
-                        start = a + o;
-                        acc.clear();
-                        acc.push(ch);
+                let segments: smallvec::SmallVec<[(usize, usize); 8]> =
+                    text::break_segments(piece).map(range).collect();
+                let last = segments.len() - 1;
+                for (j, &(sa, sb)) in segments.iter().enumerate() {
+                    let (t, k) = if j == last { (trailing, brk) } else { (false, false) };
+                    if self.text.width(&text[sa..sb], size, flags) <= max {
+                        out.push((sa, sb, t, k));
+                        continue;
                     }
+                    let mut start = sa;
+                    let mut acc = String::new();
+                    for (o, ch) in text[sa..sb].char_indices() {
+                        acc.push(ch);
+                        if self.text.width(&acc, size, flags) > max && acc.chars().count() > 1 {
+                            out.push((start, sa + o, false, false));
+                            start = sa + o;
+                            acc.clear();
+                            acc.push(ch);
+                        }
+                    }
+                    out.push((start, sb, t, k));
                 }
-                out.push((start, b, trailing, brk));
             }
             pieces = out;
         }
