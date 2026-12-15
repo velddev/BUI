@@ -643,7 +643,7 @@ impl App {
         }
         for id in 0..self.windows.len() {
             let Some(w) = self.windows[id].as_deref_mut() else { continue };
-            if !w.dirty {
+            if !w.dirty || (w.closed && w.native.is_none()) {
                 continue;
             }
             match w.native {
@@ -1057,21 +1057,25 @@ fn with_running_app(f: impl FnOnce(&mut App)) -> bool {
 
 unsafe extern "C" fn noop(_: *mut c_void) {}
 
-/// What headless windows' clipboard holds: text, or None for something that isn't text.
-static HEADLESS_CLIPBOARD: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-
-/// Put `text` on headless windows' clipboard, one for the whole process like a desktop's;
-/// None: it holds something that isn't text (an image copied in another app, say), and a
-/// paste puts nothing in, whatever text was copied before. [`Window::write_clipboard`] and
-/// a text box's copy put their text there too. Tests use it to stand in for the system's.
-pub fn set_headless_clipboard(text: Option<&str>) {
-    *HEADLESS_CLIPBOARD.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = text.map(str::to_owned);
+thread_local! {
+    /// What headless windows' clipboard holds: text, or None for something that isn't text.
+    /// One per thread, so tests running side by side in one process each have their own.
+    static HEADLESS_CLIPBOARD: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
-/// The text on headless windows' clipboard ([`set_headless_clipboard`]); None when it holds
-/// none.
+/// Put `text` on the clipboard of headless windows run on this thread, one for every such
+/// window like a desktop's; None: it holds something that isn't text (an image copied in
+/// another app, say), and a paste puts nothing in, whatever text was copied before.
+/// [`Window::write_clipboard`] and a text box's copy put their text there too. Tests use it
+/// to stand in for the system's; each test thread has its own.
+pub fn set_headless_clipboard(text: Option<&str>) {
+    HEADLESS_CLIPBOARD.with(|c| *c.borrow_mut() = text.map(str::to_owned));
+}
+
+/// The text on this thread's headless windows' clipboard ([`set_headless_clipboard`]); None
+/// when it holds none.
 pub fn headless_clipboard() -> Option<String> {
-    HEADLESS_CLIPBOARD.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    HEADLESS_CLIPBOARD.with(|c| c.borrow().clone())
 }
 
 unsafe extern "C" fn headless_clipboard_get(_: *mut c_void) -> *mut c_char {

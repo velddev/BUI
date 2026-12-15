@@ -797,6 +797,26 @@ impl Render for Focus {
     }
 }
 
+/// A closed headless window is never built again: tests that open and close many windows in
+/// one app pay only for the windows still open.
+#[test]
+fn a_closed_headless_window_is_not_rendered_again() {
+    Application::headless().run(|cx| {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let closed = open(cx, 100.0, 50.0, Focus { seen: seen.clone() });
+        cx.draw(closed.id);
+        let open_one = open(cx, 100.0, 50.0, Focus { seen: std::rc::Rc::default() });
+        cx.close_window(closed.id);
+        let renders = seen.borrow().len();
+        cx.notify_all();
+        cx.draw(open_one.id);
+        closed.update(cx, |_, _, cx| cx.notify()).unwrap();
+        cx.draw(open_one.id);
+        assert_eq!(seen.borrow().len(), renders, "the closed window was built again");
+        assert!(cx.window(closed.id).unwrap().is_closed());
+    });
+}
+
 #[test]
 fn activation_re_renders_with_the_focus_state() {
     Application::headless().run(|cx| {
@@ -925,6 +945,23 @@ fn a_paste_takes_the_clipboard_as_it_is_now() {
         assert_eq!(read(cx), ("copied before new".to_string(), 2));
         set_headless_clipboard(None);
     });
+}
+
+/// Each thread has its own headless clipboard: windows of tests run side by side in one
+/// process never paste what another test copied.
+#[test]
+fn each_thread_has_its_own_headless_clipboard() {
+    set_headless_clipboard(Some("copied here"));
+    let elsewhere = std::thread::spawn(|| {
+        let before = headless_clipboard();
+        set_headless_clipboard(Some("copied there"));
+        (before, headless_clipboard())
+    })
+    .join()
+    .unwrap();
+    assert_eq!(elsewhere, (None, Some("copied there".to_string())));
+    assert_eq!(headless_clipboard().as_deref(), Some("copied here"));
+    set_headless_clipboard(None);
 }
 
 /// A full-window backdrop over a target, its mouse-down listener passing presses through
