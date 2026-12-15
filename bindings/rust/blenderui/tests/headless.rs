@@ -1207,3 +1207,71 @@ fn a_view_builds_its_element_tree_as_data_with_nothing_laid_out_or_painted() {
         prof::count_phases(false);
     });
 }
+
+struct Note {
+    text: String,
+    sent: Vec<String>,
+}
+
+impl Render for Note {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        body()
+            .id("root")
+            .child(textarea().id("field").value(self.text.clone()).on_change(cx.listener(|this, e: &ChangeEvent, _, cx| {
+                this.text = e.value.clone();
+                cx.notify();
+            })))
+            .child(div().id("send").class("button").disabled(self.text.is_empty()).child("Send").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.sent.push(std::mem::take(&mut this.text));
+                cx.notify();
+            })))
+            .child(div().id("echo").child(self.text.clone()))
+    }
+}
+
+#[test]
+fn a_tree_only_window_rebuilds_as_data_hears_its_listeners_and_never_lays_out() {
+    Application::headless().run(|cx| {
+        let win = open(cx, 300.0, 120.0, Note { text: String::new(), sent: Vec::new() });
+        cx.build_as_tree(win.id);
+        assert!(cx.is_tree_only(win.id));
+        prof::count_phases(true);
+        let before = prof::phase_times();
+        let laid = prof::frames_laid_out();
+        cx.settle(win.id);
+        let built = cx.built(win.id);
+        assert!(built.node("send").unwrap().disabled(), "nothing typed: the button is off");
+        assert!(cx.change_built(win.id, &built, "field", "hello"), "the field hears the typing");
+        let built = cx.built(win.id);
+        assert_eq!(built.text_of("echo").as_deref(), Some("hello"), "the change rebuilt the tree");
+        assert_eq!(built.node("field").unwrap().attr("value"), Some("hello"));
+        assert!(!built.node("send").unwrap().disabled());
+        assert!(cx.click_built(win.id, &built, "send"));
+        assert_eq!(win.root().read(cx).sent, ["hello"]);
+        assert_eq!(cx.built(win.id).text_of("echo").as_deref(), Some(""));
+        let spent = prof::phase_times() - before;
+        assert_eq!((spent.layout, spent.paint, spent.widgets), (0.0, 0.0, 0.0), "built, never laid out or painted: {spent:?}");
+        assert_eq!(prof::frames_laid_out(), laid);
+        prof::count_phases(false);
+        let send = cx.with_layout(win.id, |cx| cx.element_bounds(win.id, "send")).expect("laid out for the question");
+        assert!(send.size.width > 0.0);
+        assert!(cx.is_tree_only(win.id), "a tree again after it");
+        let after = prof::frames_laid_out();
+        cx.settle(win.id);
+        assert!(cx.built(win.id).has("send"));
+        assert_eq!(prof::frames_laid_out(), after, "the next step builds a tree again");
+        let other = open(cx, 50.0, 50.0, Note { text: String::new(), sent: Vec::new() });
+        cx.settle(other.id);
+        assert!(prof::frames_laid_out() > laid, "a window laid out counts");
+        for (what, asks) in [
+            ("an element's bounds", Box::new(|cx: &mut App| assert!(cx.element_bounds(win.id, "send").is_none())) as Box<dyn Fn(&mut App)>),
+            ("a pointer or kit key event", Box::new(|cx: &mut App| cx.simulate_click(win.id, 10.0, 10.0))),
+            ("drawing", Box::new(|cx: &mut App| assert!(cx.draw(win.id).2.is_empty()))),
+        ] {
+            let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| asks(cx)));
+            let why = refused.expect_err(what);
+            let why = why.downcast_ref::<String>().cloned().unwrap_or_default();
+            assert!(why.contains(what) && why.contains("tree only"), "{what}: {why}");
+        }
+    });
+}

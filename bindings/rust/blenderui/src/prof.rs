@@ -30,6 +30,18 @@ thread_local! {
     static ACC: [Cell<f64>; 10] = const { [const { Cell::new(0.0) }; 10] };
     static TOTAL: [Cell<f64>; 10] = const { [const { Cell::new(0.0) }; 10] };
     static FRAMES: Cell<u32> = const { Cell::new(0) };
+    static LAID_OUT: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How many frames this thread has laid out, counted always: a test tells by it
+/// whether it needed a laid-out window.
+#[must_use]
+pub fn frames_laid_out() -> u64 {
+    LAID_OUT.with(Cell::get)
+}
+
+pub(crate) fn laying_out() {
+    LAID_OUT.with(|n| n.set(n.get() + 1));
 }
 
 pub(crate) fn on() -> bool {

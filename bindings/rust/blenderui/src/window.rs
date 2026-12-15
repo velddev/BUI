@@ -717,6 +717,7 @@ impl App {
     /// Images it shows are decoded first (the frame waits for the kit's
     /// image workers), so the pixels are deterministic.
     pub fn draw(&mut self, id: WindowId) -> (usize, usize, Vec<u32>) {
+        self.laid_out_window(id, "drawing");
         self.flush();
         let Some(w) = self.windows.get_mut(id.0).and_then(|w| w.as_deref_mut()) else {
             return (0, 0, Vec::new());
@@ -755,7 +756,7 @@ impl App {
     /// steps a window this way and draws only when it reads pixels.
     pub fn settle(&mut self, id: WindowId) {
         self.flush();
-        let Some(w) = self.windows.get_mut(id.0).and_then(|w| w.as_deref_mut()) else { return };
+        let Some(w) = self.windows.get_mut(id.0).and_then(|w| w.as_deref_mut()).filter(|w| !w.tree_only) else { return };
         let (pw, ph) = w.phys;
         // SAFETY: the window's live context.
         unsafe {
@@ -775,6 +776,71 @@ impl App {
             }
         }
         self.flush();
+    }
+
+    /// From now on `id` is built as an element tree only: each rebuild renders the
+    /// view and keeps its tree ([`App::built`]), and nothing is laid out or painted.
+    /// What needs a laid-out window (bounds, pixels, pointer and kit key events)
+    /// panics on it; its listeners hear [`App::click_built`], [`App::key_built`] and
+    /// [`App::change_built`].
+    pub fn build_as_tree(&mut self, id: WindowId) {
+        if let Some(w) = self.windows.get_mut(id.0).and_then(|w| w.as_deref_mut()) {
+            w.tree_only = true;
+            w.frame = None;
+            w.dirty = true;
+        }
+        self.flush();
+    }
+
+    /// The element tree `id` shows now: a tree-only window's last build
+    /// ([`App::build_as_tree`]) after any owed rebuild, else a fresh [`App::build_only`].
+    pub fn built(&mut self, id: WindowId) -> crate::built::Built {
+        self.flush();
+        match self.windows.get(id.0).and_then(|w| w.as_deref()) {
+            Some(w) if w.tree_only => w.built.clone().unwrap_or_default(),
+            _ => self.build_only(id),
+        }
+    }
+
+    /// Lay a tree-only window ([`App::build_as_tree`]) out for `f` alone, as a
+    /// window would be at this moment, so `f` reads its bounds or frame; it is built
+    /// as a tree again from the next rebuild on. Other windows just run `f`.
+    pub fn with_layout<R>(&mut self, id: WindowId, f: impl FnOnce(&mut App) -> R) -> R {
+        let tree = self.is_tree_only(id);
+        if tree {
+            if let Some(w) = self.windows.get_mut(id.0).and_then(|w| w.as_deref_mut()) {
+                w.tree_only = false;
+                w.dirty = true;
+            }
+        }
+        let r = f(self);
+        if tree {
+            if let Some(w) = self.windows.get_mut(id.0).and_then(|w| w.as_deref_mut()) {
+                w.tree_only = true;
+                w.dirty = true;
+            }
+        }
+        r
+    }
+
+    /// Whether `id` is built as an element tree only ([`App::build_as_tree`]).
+    pub fn is_tree_only(&self, id: WindowId) -> bool {
+        self.windows.get(id.0).and_then(|w| w.as_deref()).is_some_and(|w| w.tree_only)
+    }
+
+    fn laid_out_window(&self, id: WindowId, what: &str) {
+        assert!(!self.is_tree_only(id), "{what} needs a laid-out window, and window {} is built as a tree only", id.0);
+    }
+
+    /// Give the text field with `.id(element)` in `built` the value `value`, as
+    /// typing it would: its input and change listeners and its ancestors' hear it.
+    /// False when none heard it.
+    pub fn change_built(&mut self, window: WindowId, built: &crate::built::Built, element: &str, value: &str) -> bool {
+        let Some(at) = built.find(element) else { return false };
+        let e = ChangeEvent { value: value.to_owned(), checked: false, number: 0.0 };
+        let input = self.heard_built(window, built, at, |l| l.input.iter().map(|f| &**f as &dyn Fn(&ChangeEvent, &mut Window, &mut App)).collect(), &e);
+        let change = self.heard_built(window, built, at, |l| l.change.iter().map(|f| &**f as &dyn Fn(&ChangeEvent, &mut Window, &mut App)).collect(), &e);
+        input || change
     }
 
     /// Build `id`'s element tree as data ([`crate::built::Built`]): the view
@@ -840,6 +906,9 @@ impl App {
                 cur = built.nodes[i].parent;
             }
             app.propagate = true;
+            if heard {
+                w.dirty = true;
+            }
             heard
         })
         .unwrap_or(false)
@@ -849,6 +918,7 @@ impl App {
     /// and say where it drew (device-pixel rectangles x, y, w, h; empty when
     /// nothing changed).
     pub fn redraw_damage(&mut self, id: WindowId) -> Vec<[i32; 4]> {
+        self.laid_out_window(id, "drawing");
         self.flush();
         let Some(w) = self.windows.get_mut(id.0).and_then(|w| w.as_deref_mut()) else { return Vec::new() };
         if w.raster.is_null() {
@@ -901,12 +971,14 @@ impl App {
 
     /// Every box of `window`'s last frame, in tree order (see [`LaidOutBox`]).
     pub fn laid_out(&mut self, window: WindowId) -> Vec<LaidOutBox> {
+        self.laid_out_window(window, "a laid-out frame");
         self.flush();
         self.window(window).and_then(|w| w.frame.as_ref().map(|f| f.laid_out(&w.caches.styles, w.scale))).unwrap_or_default()
     }
 
     /// Bounds (logical pixels) of the element with `.id(id)`.
     pub fn element_bounds(&mut self, window: WindowId, id: &str) -> Option<Bounds<f32>> {
+        self.laid_out_window(window, "an element's bounds");
         self.flush();
         let w = self.window(window)?;
         let f = w.frame.as_ref()?;
@@ -914,6 +986,7 @@ impl App {
     }
 
     fn input(&mut self, window: WindowId, f: impl FnOnce(*mut sys::BKContext, f32)) {
+        self.laid_out_window(window, "a pointer or kit key event");
         self.flush();
         if let Some(w) = self.window(window) {
             if w.frame.is_none() {
@@ -1009,6 +1082,7 @@ impl App {
 
     /// Drop a `text/uri-list` on the window at (x, y), as another app's drag would.
     pub fn simulate_drop(&mut self, window: WindowId, x: f32, y: f32, uri_list: &str) {
+        self.laid_out_window(window, "a drop");
         self.flush();
         self.with_window(window.0, |w, app| w.dropped(app, x, y, uri_list));
         self.flush();
@@ -1330,6 +1404,10 @@ pub struct Window {
     scale: f32,
     view: Option<ViewFn>,
     frame: Option<Frame>,
+    /// Built as an element tree only ([`App::build_as_tree`]): never laid out or painted.
+    tree_only: bool,
+    /// A tree-only window's last tree.
+    built: Option<crate::built::Built>,
     /// Styles, text widths, images, the author sheet and the taffy tree:
     /// kept across frames.
     caches: LayoutCaches,
@@ -1431,6 +1509,8 @@ impl Window {
                 scale: 1.0,
                 view: None,
                 frame: None,
+                tree_only: false,
+                built: None,
                 caches: LayoutCaches::default(),
                 painter: Painter::new(),
                 lives: crate::live::Lives::new(),
@@ -1978,6 +2058,7 @@ impl Window {
         // the view is moved out while it renders (it gets `&mut Window`)
         let view = self.view.take()?;
         self.dirty = false;
+        prof::laying_out();
         self.sized_by.clear();
         self.bars.lists.clear(); // the lists rendered now register again
         let root = {
@@ -2047,6 +2128,11 @@ impl Window {
     fn rebuild(&mut self, app: &mut App) {
         /// Layout passes a frame takes at most (sizes feeding back settle in one or two).
         const LAYOUT_PASSES: u32 = 3;
+        if self.tree_only {
+            self.dirty = false;
+            self.built = self.build_only(app).map(crate::built::Built::of);
+            return;
+        }
         let autoscrolling = self.step_autoscroll(app);
         let Some((mut frame, mut animating, mut again)) = self.build(app) else { return };
         let mut passes = 1;

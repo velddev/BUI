@@ -4,6 +4,7 @@
 use crate::element::{AnyElement, Listeners};
 
 /// One element (or text run) of a [`Built`] tree.
+#[derive(Clone)]
 pub struct BuiltNode {
     /// The tag (`div`, `span`, `button` ...), `#text` for a text run.
     pub tag: &'static str,
@@ -19,7 +20,7 @@ pub struct BuiltNode {
     pub parent: Option<usize>,
     /// The children's indices, in order.
     pub children: Vec<usize>,
-    pub(crate) listeners: Option<Box<Listeners>>,
+    pub(crate) listeners: Option<std::rc::Rc<Listeners>>,
 }
 
 impl BuiltNode {
@@ -33,6 +34,11 @@ impl BuiltNode {
         self.attrs.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
     }
 
+    /// Whether it is turned off (`.disabled(true)`).
+    pub fn disabled(&self) -> bool {
+        self.attr("disabled").is_some()
+    }
+
     /// Whether a click on it is heard by its own listeners.
     pub fn clickable(&self) -> bool {
         self.listeners.as_ref().is_some_and(|l| !l.click.is_empty())
@@ -41,7 +47,7 @@ impl BuiltNode {
 
 /// A view's element tree as data, in tree order (the root first): what
 /// [`crate::App::build_only`] returns.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Built {
     /// Every element and text run.
     pub nodes: Vec<BuiltNode>,
@@ -75,7 +81,7 @@ impl Built {
                 let id = attrs.iter().rev().find(|(n, _)| n == "id").map(|(_, v)| v.clone());
                 let classes = attrs.iter().find(|(n, _)| n == "class").map(|(_, v)| v.split_whitespace().map(str::to_owned).collect()).unwrap_or_default();
                 let children = std::mem::take(&mut d.children);
-                self.nodes.push(BuiltNode { tag: d.tag, id, classes, attrs, text: None, parent, children: Vec::new(), listeners: d.listeners.take() });
+                self.nodes.push(BuiltNode { tag: d.tag, id, classes, attrs, text: None, parent, children: Vec::new(), listeners: d.listeners.take().map(std::rc::Rc::from) });
                 for c in children {
                     self.add(c, Some(at));
                 }
