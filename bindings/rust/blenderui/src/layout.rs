@@ -2543,12 +2543,25 @@ impl Frame {
 
     /// Every box of this frame as tests see it: what it is, where it was
     /// placed, what clips it and how far it scrolls.
-    pub(crate) fn laid_out(&self) -> Vec<crate::window::LaidOutBox> {
+    pub(crate) fn laid_out(&self, styles: &StyleStore, scale: f32) -> Vec<crate::window::LaidOutBox> {
+        let mut tc = TextCache::default();
+        tc.set_scale(scale);
         self.nodes
             .iter()
             .enumerate()
             .map(|(i, n)| {
                 let el = self.el(i);
+                let lines = match &n.content {
+                    Content::Text(t) if n.taffy.is_some() || n.folded => {
+                        let c = &styles[n.style];
+                        if matches!(c.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre) {
+                            vec![t.clone()]
+                        } else {
+                            tc.wrap(t, c.font_size, text::flags(c), n.bounds.size.width + 0.5, text::break_mode(c))
+                        }
+                    }
+                    _ => Vec::new(),
+                };
                 let text = match &n.content {
                     Content::Text(t) => Some(t.clone()),
                     Content::Word { src, start, end } => match &self.nodes[*src as usize].content {
@@ -2563,6 +2576,7 @@ impl Frame {
                     id: el.and_then(|e| e.id.as_ref()).map(|id| id.to_string()),
                     class: self.attr(i, "class").map(str::to_string),
                     text,
+                    lines,
                     bounds: n.bounds,
                     clip: n.clip,
                     opacity: n.opacity,

@@ -212,6 +212,9 @@ fn lines_of(cx: &mut App, w: WindowId, id: &str) -> Vec<String> {
     let boxes = cx.laid_out(w);
     let p = boxes.iter().position(|b| b.id.as_deref() == Some(id)).unwrap();
     let mut lines: Vec<(f32, String)> = Vec::new();
+    if let Some(plain) = boxes.iter().find(|b| b.parent == Some(p) && !b.lines.is_empty()) {
+        return plain.lines.clone();
+    }
     let under_p = |i: usize| boxes[i].parent == Some(p);
     for b in boxes.iter().filter(|b| b.parent.is_some_and(under_p)) {
         let Some(t) = b.text.as_deref().filter(|_| b.bounds.size.width > 0.0) else { continue };
@@ -233,25 +236,30 @@ fn overflow_wrap_breaks_a_long_word_after_hyphens_slashes_underscores_and_dots_f
                 .child(p().id("dash").child(span().child("a-project-whose-name-goes-on-far-longer")))
                 .child(p().id("path").child(span().child("src/kit_layout.words/x")))
                 .child(p().id("mixed").child(span().child("ab-cccccccccccccccccccccccccccc-d")))
+                .child(p().id("plain-dash").child("a-project-whose-name-goes-on-far-longer"))
+                .child(p().id("plain-path").child("src/kit_layout.words/x"))
+                .child(p().id("plain-mixed").child("ab-cccccccccccccccccccccccccccc-d"))
         });
         cx.draw(w);
-        let dash = lines_of(cx, w, "dash");
-        assert!(dash.len() > 1, "{dash:?}");
-        assert_eq!(dash.concat(), "a-project-whose-name-goes-on-far-longer");
-        for l in &dash[..dash.len() - 1] {
-            assert!(l.ends_with('-'), "every line but the last ends at a hyphen: {dash:?}");
+        for pre in ["", "plain-"] {
+            let dash = lines_of(cx, w, &format!("{pre}dash"));
+            assert!(dash.len() > 1, "{dash:?}");
+            assert_eq!(dash.concat(), "a-project-whose-name-goes-on-far-longer");
+            for l in &dash[..dash.len() - 1] {
+                assert!(l.ends_with('-'), "every line but the last ends at a hyphen: {dash:?}");
+            }
+            let path = lines_of(cx, w, &format!("{pre}path"));
+            assert!(path.len() > 1, "{path:?}");
+            assert_eq!(path.concat(), "src/kit_layout.words/x");
+            for l in &path[..path.len() - 1] {
+                assert!(l.ends_with(['/', '_', '.']), "breaks after / _ and . : {path:?}");
+            }
+            let mixed = lines_of(cx, w, &format!("{pre}mixed"));
+            assert_eq!(mixed.concat(), "ab-cccccccccccccccccccccccccccc-d");
+            assert_eq!(mixed[0], "ab-", "a part too wide for any line starts on its own: {mixed:?}");
+            assert!(mixed.len() >= 3 && mixed[1..].iter().any(|l| !l.ends_with('-')),
+                    "and is cut anywhere: {mixed:?}");
         }
-        let path = lines_of(cx, w, "path");
-        assert!(path.len() > 1, "{path:?}");
-        assert_eq!(path.concat(), "src/kit_layout.words/x");
-        for l in &path[..path.len() - 1] {
-            assert!(l.ends_with(['/', '_', '.']), "breaks after / _ and . : {path:?}");
-        }
-        let mixed = lines_of(cx, w, "mixed");
-        assert_eq!(mixed.concat(), "ab-cccccccccccccccccccccccccccc-d");
-        assert_eq!(mixed[0], "ab-", "a part too wide for any line starts on its own: {mixed:?}");
-        assert!(mixed.len() >= 3 && mixed[1..].iter().any(|l| !l.ends_with('-')),
-                "and is cut anywhere: {mixed:?}");
     });
 }
 

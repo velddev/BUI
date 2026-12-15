@@ -729,7 +729,7 @@ impl App {
     /// Every box of `window`'s last frame, in tree order (see [`LaidOutBox`]).
     pub fn laid_out(&mut self, window: WindowId) -> Vec<LaidOutBox> {
         self.flush();
-        self.window(window).and_then(|w| w.frame.as_ref()).map(|f| f.laid_out()).unwrap_or_default()
+        self.window(window).and_then(|w| w.frame.as_ref().map(|f| f.laid_out(&w.caches.styles, w.scale))).unwrap_or_default()
     }
 
     /// Bounds (logical pixels) of the element with `.id(id)`.
@@ -1647,7 +1647,7 @@ impl Window {
 
     /// Every box of the last frame, in tree order (see [`LaidOutBox`]).
     pub fn laid_out(&self) -> Vec<LaidOutBox> {
-        self.frame.as_ref().map(|f| f.laid_out()).unwrap_or_default()
+        self.frame.as_ref().map(|f| f.laid_out(&self.caches.styles, self.scale)).unwrap_or_default()
     }
 
     pub fn scroll_offset(&self, id: &str) -> (f32, f32) {
@@ -2702,6 +2702,7 @@ pub struct LaidOutBox {
     pub id: Option<String>,
     pub class: Option<String>,
     pub text: Option<String>,
+    pub lines: Vec<String>,
     pub bounds: Bounds<f32>,
     pub clip: Option<Bounds<f32>>,
     pub opacity: f32,
