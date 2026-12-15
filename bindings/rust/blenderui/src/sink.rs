@@ -31,6 +31,10 @@ const fn color(c: CoreRgba) -> Rgba {
     Rgba { r: c.r, g: c.g, b: c.b, a: c.a }
 }
 
+pub(crate) fn rect_of(b: Bounds<f32>) -> Rect {
+    Rect::new(b.origin.x, b.origin.y, b.size.width, b.size.height)
+}
+
 fn bounds(r: Rect, origin: Point<f32>) -> Bounds<f32> {
     Bounds { origin: Point { x: origin.x + r.x, y: origin.y + r.y }, size: Size { width: r.w, height: r.h } }
 }
@@ -129,6 +133,9 @@ impl PaintSink for PainterSink<'_> {
         let (origin, scale) = (self.origin, self.scale);
         let widths = &mut *self.widths;
         self.p.with_clip(bounds(r, origin), |p| f(&mut PainterSink { p, origin, scale, widths }));
+    }
+    fn live(&mut self, r: Rect, moving: std::rc::Rc<dyn blenderui_vlist::Moving>) {
+        self.p.live(bounds(r, self.origin), moving);
     }
 }
 

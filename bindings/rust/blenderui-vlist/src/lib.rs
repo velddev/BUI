@@ -35,7 +35,7 @@ pub mod synth;
 pub mod view;
 pub mod wrap;
 
-pub use blenderui_paint::{Font, PaintSink, Palette, Point, Rect, Rgba, TextCache};
+pub use blenderui_paint::{Font, Moving, PaintSink, Palette, Point, Rect, Rgba, TextCache};
 pub use chat::{ChatList, ChatStyle};
 pub use list::{Hit, List};
 pub use estimate::Estimator;

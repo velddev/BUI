@@ -293,11 +293,25 @@ pub struct Painter {
     text: Vec<u8>,
     clip: Option<Bounds<f32>>,
     opacity: f32,
+    /// What [`Painter::live`] drew: items the window repaints on their own.
+    lives: Vec<LiveMark>,
+    /// Device pixels per logical pixel (text widths for [`Painter::live`]).
+    scale: f32,
+}
+
+/// The items one [`Painter::live`] drew, and how to draw them again.
+pub(crate) struct LiveMark {
+    pub(crate) first: usize,
+    pub(crate) len: usize,
+    pub(crate) bounds: Bounds<f32>,
+    pub(crate) clip: Option<Bounds<f32>>,
+    pub(crate) opacity: f32,
+    pub(crate) moving: std::rc::Rc<dyn blenderui_vlist::Moving>,
 }
 
 impl Painter {
     pub(crate) fn new() -> Painter {
-        Painter { items: Vec::new(), text: Vec::new(), clip: None, opacity: 1.0 }
+        Painter { items: Vec::new(), text: Vec::new(), clip: None, opacity: 1.0, lives: Vec::new(), scale: 1.0 }
     }
 
     /// Empty for the next frame, keeping the buffers.
@@ -306,6 +320,71 @@ impl Painter {
         self.text.clear();
         self.clip = None;
         self.opacity = 1.0;
+        self.lives.clear();
+    }
+
+    pub(crate) fn set_scale(&mut self, scale: f32) {
+        self.scale = scale;
+    }
+
+    pub(crate) fn take_lives(&mut self) -> Vec<LiveMark> {
+        std::mem::take(&mut self.lives)
+    }
+
+    /// `moving` in `bounds`: drawn now, then repainted by the window on its
+    /// own when it is due, without a rebuild (inside an effect layer, or in a
+    /// painter that is not the window's, it stays as drawn now).
+    pub fn live(&mut self, bounds: Bounds<f32>, moving: std::rc::Rc<dyn blenderui_vlist::Moving>) {
+        let first = self.items.len();
+        let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
+        crate::sink::with_sink(self, crate::geometry::Point { x: 0.0, y: 0.0 }, scale,
+                               |s| moving.paint(crate::sink::rect_of(bounds), s));
+        let drawn = self.items.len() - first;
+        let len = drawn.max(moving.most_items());
+        for _ in drawn..len {
+            self.blank(bounds);
+        }
+        self.lives.push(LiveMark { first, len, bounds, clip: self.clip, opacity: self.opacity, moving });
+    }
+
+    /// An item that draws nothing (a [`LiveMark`]'s unused room).
+    pub(crate) fn blank(&mut self, at: Bounds<f32>) {
+        let b = Bounds { origin: at.origin, size: crate::geometry::Size { width: 0.0, height: 0.0 } };
+        self.items.push(Item { kind: Kind::Rect { radius: 0.0, outline: Rgba::TRANSPARENT, width: 0.0 },
+                               coords: Self::corners(b), fill: Rgba::TRANSPARENT, clip: None });
+    }
+
+    /// Draw `mark`'s current look into this (emptied) painter, as it was drawn.
+    pub(crate) fn repaint(&mut self, mark: &LiveMark) {
+        self.reset();
+        self.clip = mark.clip;
+        self.opacity = mark.opacity;
+        let (bounds, moving) = (mark.bounds, mark.moving.clone());
+        let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
+        crate::sink::with_sink(self, crate::geometry::Point { x: 0.0, y: 0.0 }, scale,
+                               |s| moving.paint(crate::sink::rect_of(bounds), s));
+        self.lives.clear();
+    }
+
+    /// Put items `from..` over canvas items `at..`, at most `room` of them,
+    /// the rest of the room blank; false when they don't fit.
+    pub(crate) fn put_over(&self, canvas: *mut sys::BKNode, scale: f32, at: usize, room: usize) -> bool {
+        let mut coords: Vec<f32> = Vec::new();
+        let mut put = 0;
+        for it in self.items.iter().take(room) {
+            let Some(mut ci) = self.build_item(it, scale, &mut coords, None) else { continue };
+            ci.coords = coords.as_ptr();
+            // SAFETY: every pointer in `ci` outlives the call; the kit copies the
+            // coordinates, images stay alive in this painter until its next use.
+            unsafe { sys::BK_canvas_put_item(canvas, (at + put) as i32, &ci) };
+            put += 1;
+        }
+        let blank = sys::BKCanvasItem { type_: sys::BK_ITEM_RECT, hidden: 1, ..Default::default() };
+        for i in put..room {
+            // SAFETY: a plain item with no pointers.
+            unsafe { sys::BK_canvas_put_item(canvas, (at + i) as i32, &blank) };
+        }
+        self.items.len() <= room
     }
 
     fn push(&mut self, kind: Kind, coords: Coords, fill: Rgba) {

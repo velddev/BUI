@@ -16,7 +16,7 @@ pub mod text_cache;
 pub use font::Font;
 pub use geom::{Point, Rect, Rgba};
 pub use palette::Palette;
-pub use sink::PaintSink;
+pub use sink::{Moving, PaintSink};
 pub use text_cache::TextCache;
 
 #[cfg(test)]

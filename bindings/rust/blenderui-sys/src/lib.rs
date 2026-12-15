@@ -28,6 +28,44 @@ pub struct BuiRaster {
     _private: [u8; 0],
 }
 
+// Custom node events (BK_CUSTOM_*).
+pub const BK_CUSTOM_PRESS: c_int = 1;
+pub const BK_CUSTOM_RELEASE: c_int = 2;
+pub const BK_CUSTOM_MOTION: c_int = 3;
+pub const BK_CUSTOM_LEAVE: c_int = 4;
+pub const BK_CUSTOM_WHEEL: c_int = 5;
+pub const BK_CUSTOM_KEY: c_int = 6;
+pub const BK_CUSTOM_KEYUP: c_int = 7;
+pub const BK_CUSTOM_FOCUS: c_int = 8;
+pub const BK_CUSTOM_BLUR: c_int = 9;
+
+/// An input event for a custom node (`BKCustomEvent`).
+#[repr(C)]
+pub struct BKCustomEvent {
+    pub type_: c_int,
+    pub x: c_float,
+    pub y: c_float,
+    pub button: c_int,
+    pub mods: c_int,
+    pub clicks: c_int,
+    pub wheel_x: c_float,
+    pub wheel_y: c_float,
+    pub text: *const c_char,
+    pub keysym: *const c_char,
+}
+
+/// A custom node's callbacks (`BKCustomClass`), all optional; the kit copies it.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct BKCustomClass {
+    pub event: Option<unsafe extern "C" fn(data: *mut c_void, node: *mut BKNode, e: *const BKCustomEvent) -> c_int>,
+    pub frame: Option<unsafe extern "C" fn(data: *mut c_void, node: *mut BKNode)>,
+    pub draw: Option<unsafe extern "C" fn(data: *mut c_void, node: *mut BKNode, r: *mut BuiRaster, rect: *const c_int)>,
+    pub free: Option<unsafe extern "C" fn(data: *mut c_void, node: *mut BKNode)>,
+    pub natural_w: c_int,
+    pub natural_h: c_int,
+}
+
 // Event kinds (BK_EV_*).
 pub const BK_EV_CHANGE: c_int = 1;
 pub const BK_EV_CLICK: c_int = 2;
@@ -374,6 +412,16 @@ unsafe extern "C" {
     pub fn BK_canvas_delete(canvas: *mut BKNode, id: c_int);
     pub fn BK_canvas_count(canvas: *mut BKNode) -> c_int;
 
+    // custom nodes ("custom")
+    /// Attaches `cls` (copied) and `data` to a "custom" node; 1 when it is one.
+    pub fn BK_custom_set(node: *mut BKNode, cls: *const BKCustomClass, data: *mut c_void) -> c_int;
+    pub fn BK_custom_data(node: *mut BKNode) -> *mut c_void;
+    /// A `frame` call: `ms <= 0` at the next render, else in about `ms` milliseconds.
+    pub fn BK_custom_request_frame(node: *mut BKNode, ms: c_int);
+    pub fn BK_custom_set_cursor(node: *mut BKNode, cursor: c_int);
+    pub fn BK_custom_has_focus(node: *mut BKNode) -> c_int;
+    pub fn BK_node_invalidate(node: *mut BKNode);
+
     // contexts
     pub fn BK_context_new(root: *mut BKNode) -> *mut BKContext;
     pub fn BK_context_free(ctx: *mut BKContext);
@@ -447,6 +495,8 @@ unsafe extern "C" {
     pub fn BUI_raster_width(r: *const BuiRaster) -> c_int;
     pub fn BUI_raster_height(r: *const BuiRaster) -> c_int;
     pub fn BUI_raster_pixels(r: *const BuiRaster) -> *const u32;
+    /// The rectangles (x, y, w, h) redrawn by the last frame; returns how many.
+    pub fn BUI_raster_damage(r: *const BuiRaster, r_rects: *mut *const [c_int; 4]) -> c_int;
     pub fn BUI_text_measure(family: *const c_char, flags: c_int, size: c_float,
                             utf8: *const c_char, len: c_int, r_width: *mut c_float) -> c_int;
     /// Registers a TrueType/OpenType font (copied) for `family` + style flags.

@@ -711,6 +711,30 @@ impl App {
         (pw as usize, ph as usize, px)
     }
 
+    /// Render what changed since the last [`App::draw`] into the same pixels
+    /// and say where it drew (device-pixel rectangles x, y, w, h; empty when
+    /// nothing changed).
+    pub fn redraw_damage(&mut self, id: WindowId) -> Vec<[i32; 4]> {
+        self.flush();
+        let Some(w) = self.windows.get_mut(id.0).and_then(|w| w.as_deref_mut()) else { return Vec::new() };
+        if w.raster.is_null() {
+            return Vec::new();
+        }
+        let (pw, ph) = w.phys;
+        // SAFETY: the window's raster, sized to it; the rectangles are copied out.
+        let rects = unsafe {
+            if sys::BK_render(w.ctx, w.raster, pw, ph, 0) == 0 {
+                Vec::new()
+            } else {
+                let mut r: *const [i32; 4] = std::ptr::null();
+                let n = sys::BUI_raster_damage(w.raster, &raw mut r);
+                if r.is_null() || n <= 0 { Vec::new() } else { std::slice::from_raw_parts(r, n as usize).to_vec() }
+            }
+        };
+        self.flush();
+        rects
+    }
+
     /// Move every window's CSS animation clock forward by `d`. Headless
     /// windows' clocks stand still otherwise, so tests step animations and
     /// transitions deterministically; native windows add `d` to real time.
@@ -720,10 +744,25 @@ impl App {
             if w.caches.anim.any() {
                 w.dirty = true;
             }
+            if w.native.is_none() {
+                let focused = w.active != Some(false);
+                let mut lives = w.lives.borrow_mut();
+                lives.step(w.clock.now(), focused);
+                if lives.stale() {
+                    w.dirty = true;
+                }
+            }
             // a scrollbar's hold or a tooltip's wait ended (headless windows have no timers)
             w.timer_fired();
         }
         self.flush();
+    }
+
+    /// How many times `window`'s live items ([`Painter::live`]) were repainted
+    /// in place, without a rebuild.
+    pub fn live_repaints(&mut self, window: WindowId) -> u64 {
+        self.flush();
+        self.window(window).map_or(0, |w| w.lives.borrow().repaints())
     }
 
     /// Every box of `window`'s last frame, in tree order (see [`LaidOutBox`]).
@@ -961,6 +1000,10 @@ unsafe extern "C" fn on_timer(data: *mut c_void, _win: *mut sys::BKWindow, _id: 
         app.with_window(id, |w, app| {
             w.timer_pending = false;
             w.timer_fired();
+            if w.lives.borrow().stale() {
+                w.dirty = true;
+            }
+            w.arm_timer();
             if w.dirty {
                 w.rebuild(app);
             }
@@ -1156,6 +1199,8 @@ pub struct Window {
     caches: LayoutCaches,
     /// The display list, reused every frame.
     painter: Painter,
+    /// Its live items ([`Painter::live`]), repainted between frames.
+    lives: std::rc::Rc<std::cell::RefCell<crate::live::Lives>>,
     state: UiState,
     widgets: Widgets,
     dirty: bool,
@@ -1252,6 +1297,7 @@ impl Window {
                 frame: None,
                 caches: LayoutCaches::default(),
                 painter: Painter::new(),
+                lives: crate::live::Lives::new(),
                 state: UiState::default(),
                 widgets: Widgets::new(),
                 dirty: true,
@@ -1300,6 +1346,7 @@ impl Window {
                 win.scale = sys::BK_scale().max(0.5);
                 win.phys = ((w * win.scale).round() as i32, (h * win.scale).round() as i32);
                 win.native = Some(n);
+                crate::live::Lives::attach(&win.lives, root, n);
             }
             win.caches.text.set_scale(win.scale);
             Ok(win)
@@ -1308,6 +1355,7 @@ impl Window {
 
     fn destroy(&mut self) {
         self.widgets.free_all();
+        self.lives.borrow_mut().forget_node();
         unsafe {
             if let Some(n) = self.native.take() {
                 sys::BK_window_free(n);
@@ -1859,8 +1907,11 @@ impl Window {
         let container_changed = again;
         let vp = self.viewport();
         let (canvas, scale) = (self.canvas, self.scale);
+        let lives_now = self.lives_now();
+        let focused = self.is_active() != Some(false);
         let p = &mut self.painter;
         p.reset();
+        p.set_scale(scale);
         let (now, reduced) = (self.clock.now(), crate::reduced_motion());
         {
             let _s = span(Phase::Paint);
@@ -1871,6 +1922,7 @@ impl Window {
         {
             let _s = span(Phase::Flush);
             p.flush(canvas, scale);
+            self.lives.borrow_mut().take(p, canvas, scale, lives_now, focused);
         }
         let _rest = span(Phase::Widgets);
         let mut at = HashMap::new(); // empty (no allocation) without form widgets
@@ -1922,11 +1974,24 @@ impl Window {
             return;
         }
         self.due = Some(due);
-        if let Some(n) = self.native {
+        self.arm_timer();
+    }
+
+    /// Ask the native window's timer for [`Window::due`] (again: a live item's
+    /// rebuild may have taken the timer).
+    fn arm_timer(&self) {
+        if let (Some(n), Some(due)) = (self.native, self.due) {
             let ms = ((due - self.clock.now()) * 1000.0).ceil().max(0.0) as c_int + 1;
             // SAFETY: a live native window; the timer comes back through on_timer.
             unsafe { sys::BK_window_timer(n, ms) };
         }
+    }
+
+    /// The time live items step on: real for a native window, the window's
+    /// clock for a headless one.
+    fn lives_now(&self) -> f64 {
+        let lives = self.lives.borrow();
+        if lives.is_native() { lives.real_now() } else { self.clock.now() }
     }
 
     /// A timer fired (or the clock moved): draw if one was due.
