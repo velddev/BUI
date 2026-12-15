@@ -1171,7 +1171,7 @@ impl Render for Tally {
                 cx.notify();
             }))
             .child(div().id("title").class("head big").child("Clicked ").child(format!("{} times", self.clicks)))
-            .child(div().id("row").class("row").child(div().id("plus").class("button").child("Add one").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            .child(div().id("first-name").id("row").class("row").child(div().id("plus").class("button").child("Add one").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.clicks += 1;
                 cx.notify();
             }))))
@@ -1194,6 +1194,7 @@ fn a_view_builds_its_element_tree_as_data_with_nothing_laid_out_or_painted() {
         assert!(built.is_under(plus, row) && built.node("plus").unwrap().clickable() && !title.clickable());
         assert_eq!(built.with_class("button").count(), 1);
         assert!(!built.has("nothing"));
+        assert!(!built.has("first-name"), "an element named twice goes by its last id, as the window does");
         assert!(cx.click_built(win.id, &built, "plus"), "the click is heard");
         assert!(!cx.click_built(win.id, &built, "title"), "nothing hears a click there");
         let built = cx.build_only(win.id);
@@ -1202,6 +1203,7 @@ fn a_view_builds_its_element_tree_as_data_with_nothing_laid_out_or_painted() {
         assert!(cx.key_built(win.id, &built, esc), "the root hears a key when nothing has the focus");
         assert_eq!(win.root().read(cx).keys, ["Escape"]);
         assert_eq!(prof::phase_times().layout - before.layout, 0.0, "still nothing laid out");
+        assert!(cx.element_bounds(win.id, "row").is_some() && cx.element_bounds(win.id, "first-name").is_none());
         prof::count_phases(false);
     });
 }

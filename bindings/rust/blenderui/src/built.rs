@@ -72,7 +72,7 @@ impl Built {
             }),
             AnyElement::Element(mut d) => {
                 let attrs: Vec<(String, String)> = d.attrs.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
-                let id = attrs.iter().find(|(n, _)| n == "id").map(|(_, v)| v.clone());
+                let id = attrs.iter().rev().find(|(n, _)| n == "id").map(|(_, v)| v.clone());
                 let classes = attrs.iter().find(|(n, _)| n == "class").map(|(_, v)| v.split_whitespace().map(str::to_owned).collect()).unwrap_or_default();
                 let children = std::mem::take(&mut d.children);
                 self.nodes.push(BuiltNode { tag: d.tag, id, classes, attrs, text: None, parent, children: Vec::new(), listeners: d.listeners.take() });
