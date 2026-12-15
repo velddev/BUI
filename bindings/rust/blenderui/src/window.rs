@@ -395,9 +395,28 @@ pub struct UiSender {
     tx: std::sync::mpsc::Sender<RemoteJob>,
 }
 
+/// Where the UI thread was woken from ([`UiSender::send`] callers) and how
+/// often, since the process started (an idle app's wake ledger).
+pub fn ui_wakes() -> Vec<(&'static std::panic::Location<'static>, u64)> {
+    let mut v: Vec<_> = UI_WAKES.lock().map(|m| m.iter().map(|(k, n)| (*k, *n)).collect()).unwrap_or_default();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| (a.0.file(), a.0.line()).cmp(&(b.0.file(), b.0.line()))));
+    v
+}
+
+static UI_WAKES: std::sync::LazyLock<std::sync::Mutex<HashMap<&'static std::panic::Location<'static>, u64>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn woken_from(at: &'static std::panic::Location<'static>) {
+    if let Ok(mut m) = UI_WAKES.lock() {
+        *m.entry(at).or_default() += 1;
+    }
+}
+
 impl UiSender {
     /// Queue `f` for the UI thread. False when the app has ended.
+    #[track_caller]
     pub fn send(&self, f: impl FnOnce(&mut App) + Send + 'static) -> bool {
+        woken_from(std::panic::Location::caller());
         let ok = self.tx.send(Box::new(f)).is_ok();
         // SAFETY: posts a message; callable from any thread.
         unsafe { sys::BK_window_wake() };
@@ -994,6 +1013,7 @@ unsafe extern "C" fn on_emit(data: *mut c_void, node: *mut sys::BKNode, kind: c_
 }
 
 unsafe extern "C" fn on_timer(data: *mut c_void, _win: *mut sys::BKWindow, _id: c_int) {
+    woken_from(std::panic::Location::caller());
     let id = data as usize;
     let ran = with_running_app(|app| {
         app.drain();
@@ -1025,6 +1045,7 @@ unsafe extern "C" fn on_frame(data: *mut c_void, _win: *mut sys::BKWindow) {
             prof::add(Phase::FrameInterval, (now - t).as_secs_f64() * 1000.0);
         }
     }
+    woken_from(std::panic::Location::caller());
     let id = data as usize;
     with_running_app(|app| {
         app.drain();

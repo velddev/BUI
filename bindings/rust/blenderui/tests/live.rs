@@ -156,3 +156,18 @@ fn out_of_focus_a_live_item_keeps_the_calmer_pace_it_asks_for() {
         assert_eq!(cx.live_repaints(win.id), back + 1, "the keys back: its own pace again");
     });
 }
+
+#[test]
+fn the_wake_ledger_names_who_woke_the_ui_thread() {
+    Application::headless().run(|cx| {
+        let sender = cx.ui_sender();
+        let here = line!() + 1;
+        sender.send(|_| {});
+        sender.send(|_| {});
+        cx.run_pending();
+        let woke = blenderui::window::ui_wakes();
+        let ours = woke.iter().find(|(at, _)| at.file().ends_with("live.rs") && at.line() == here + 1);
+        assert_eq!(ours.map(|(_, n)| *n), Some(1), "{woke:?}");
+        assert!(woke.iter().any(|(at, n)| at.line() == here && *n == 1), "{woke:?}");
+    });
+}
