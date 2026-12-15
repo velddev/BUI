@@ -1103,3 +1103,55 @@ fn every_laid_out_box_is_open_to_tests() {
         cx.quit();
     });
 }
+
+struct Swatch {
+    red: bool,
+}
+
+impl Render for Swatch {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (w, color) = if self.red { (50.0, 0xff0000) } else { (80.0, 0x0000ff) };
+        body().m_0().child(div().id("swatch").w(px(w)).h(px(30.0)).bg(rgb(color)))
+    }
+}
+
+#[test]
+fn a_settled_window_is_laid_out_and_owes_its_paint_to_the_next_draw() {
+    Application::headless().run(|cx| {
+        let win = open(cx, 200.0, 100.0, Swatch { red: true });
+        let id = win.id;
+        let img = cx.draw(id);
+        let s = img.0 as f32 / 200.0;
+        let at = |img: &(usize, usize, Vec<u32>), x: f32, y: f32| pixel(img, (x * s) as usize, (y * s) as usize);
+        assert_eq!((at(&img, 10.0, 10.0), at(&img, 70.0, 10.0)), (0xff0000, 0xffffff));
+        win.update(cx, |v, _, cx| {
+            v.red = false;
+            cx.notify();
+        })
+        .unwrap();
+        cx.settle(id);
+        assert_eq!(cx.element_bounds(id, "swatch").map(|b| b.size.width), Some(80.0), "laid out at its new size");
+        let owed = cx.redraw_damage(id);
+        let covers = |[x, y, w, h]: [i32; 4]| x as f32 <= 0.0 && y as f32 <= 0.0 && (x + w) as f32 >= 80.0 * s && (y + h) as f32 >= 30.0 * s;
+        assert!(owed.iter().any(|&r| covers(r)), "the settle painted nothing, so the next frame paints the change: {owed:?}");
+        let img = cx.draw(id);
+        assert_eq!((at(&img, 10.0, 10.0), at(&img, 70.0, 10.0)), (0x0000ff, 0x0000ff));
+        cx.settle(id);
+        assert_eq!(cx.redraw_damage(id), Vec::<[i32; 4]>::new(), "nothing changed: nothing owed");
+    });
+}
+
+struct Ran;
+
+#[test]
+fn waiting_for_pending_work_runs_it_as_soon_as_it_comes() {
+    Application::headless().run(|cx| {
+        assert!(!cx.wait_pending(std::time::Duration::from_millis(1)), "no sender: nothing comes");
+        let tx = cx.ui_sender();
+        assert!(!cx.wait_pending(std::time::Duration::from_millis(1)), "nothing sent");
+        let worker = std::thread::spawn(move || tx.send(|app| app.set_global(Ran)));
+        assert!(cx.wait_pending(std::time::Duration::from_secs(600)), "the work came");
+        assert!(worker.join().unwrap(), "the app took it");
+        assert!(cx.try_global::<Ran>().is_some(), "and ran it");
+    });
+}

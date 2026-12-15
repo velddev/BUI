@@ -2223,16 +2223,12 @@ int BK_needs_render(BKContext *ctx)
 
 static void anim_step(BKContext *ctx);
 
-int BK_render(BKContext *ctx, BuiRaster *r, int w, int h, int full)
+static bool render_settle(BKContext *ctx, int w, int h, int full, int raster_w, int raster_h)
 {
   BK_image_poll(); /* decoded images arrive (and damage where they show) */
   bk_image_tick(); /* animated images whose next frame is due */
-  bk_draw.r = r;
-  ctx->raster = r;
   anim_step(ctx);
-  if (w != ctx->win_w || h != ctx->win_h || BUI_raster_width(r) != w ||
-      BUI_raster_height(r) != h)
-  {
+  if (w != ctx->win_w || h != ctx->win_h || raster_w != w || raster_h != h) {
     ctx->win_w = w;
     ctx->win_h = h;
     ctx->layout_dirty = true;
@@ -2252,7 +2248,19 @@ int BK_render(BKContext *ctx, BuiRaster *r, int w, int h, int full)
     ctx->full_dirty = true;
     layout(ctx);
   }
-  if (!ctx->full_dirty && ctx->ndirty == 0) {
+  return ctx->full_dirty || ctx->ndirty > 0;
+}
+
+int BK_settle(BKContext *ctx, int w, int h)
+{
+  return render_settle(ctx, w, h, 0, w, h);
+}
+
+int BK_render(BKContext *ctx, BuiRaster *r, int w, int h, int full)
+{
+  bk_draw.r = r;
+  ctx->raster = r;
+  if (!render_settle(ctx, w, h, full, BUI_raster_width(r), BUI_raster_height(r))) {
     return 0;
   }
   bk_image_frame_begin(); /* a drawn frame: the image cache ages one generation */

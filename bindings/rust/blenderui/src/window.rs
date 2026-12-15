@@ -550,6 +550,25 @@ impl App {
         self.flush();
     }
 
+    /// Wait up to `timeout` for work a [`UiSender`] queues (sleep it out when
+    /// there are none), then run what came and re-render what changed, as
+    /// [`App::run_pending`]. True when work came before the time was up.
+    pub fn wait_pending(&mut self, timeout: std::time::Duration) -> bool {
+        let job = match &self.remote {
+            Some((_, rx)) => rx.recv_timeout(timeout).ok(),
+            None => {
+                std::thread::sleep(timeout);
+                None
+            }
+        };
+        let came = job.is_some();
+        if let Some(f) = job {
+            f(self);
+        }
+        self.run_pending();
+        came
+    }
+
     /// Call `f` whenever the user closes a window.
     pub fn on_window_closed(&mut self, f: impl FnMut(WindowId, &mut App) + 'static) {
         self.close_hooks.push(Box::new(f));
@@ -728,6 +747,34 @@ impl App {
         };
         self.flush(); // configure events from the render
         (pw as usize, ph as usize, px)
+    }
+
+    /// Everything [`App::draw`] does but paint: the view rebuilt, images it shows
+    /// decoded, the kit's layout, view and size events and live items' frames, its
+    /// effects heard. What it would have painted is painted by the next draw, so a test
+    /// steps a window this way and draws only when it reads pixels.
+    pub fn settle(&mut self, id: WindowId) {
+        self.flush();
+        let Some(w) = self.windows.get_mut(id.0).and_then(|w| w.as_deref_mut()) else { return };
+        let (pw, ph) = w.phys;
+        // SAFETY: the window's live context.
+        unsafe {
+            let _s = span(Phase::Widgets);
+            sys::BK_settle(w.ctx, pw, ph);
+            let mut st = sys::BKImageStats::default();
+            sys::BK_image_stats(&raw mut st);
+            for _ in 0..10_000 {
+                if st.pending == 0 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_micros(200));
+                sys::BK_image_stats(&raw mut st);
+            }
+            if sys::BK_image_poll() > 0 {
+                sys::BK_settle(w.ctx, pw, ph);
+            }
+        }
+        self.flush();
     }
 
     /// Render what changed since the last [`App::draw`] into the same pixels

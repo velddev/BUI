@@ -598,6 +598,10 @@ BKNode *BK_context_root(BKContext *ctx);
  * Returns the number of redrawn regions (0 = nothing changed). */
 int BK_render(BKContext *ctx, BuiRaster *r, int w, int h, int full);
 int BK_needs_render(BKContext *ctx);
+/* Everything BK_render does before it paints (images arrived, animations stepped, layout,
+ * view and size events, live items' frames), painting nothing: the damage it finds waits for
+ * the next BK_render. Returns non-zero when there is damage to paint. */
+int BK_settle(BKContext *ctx, int w, int h);
 
 /* Input; each returns non-zero when something changed. */
 int BK_press(BKContext *ctx, int x, int y, int mods);
