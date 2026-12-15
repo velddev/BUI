@@ -2696,6 +2696,39 @@ impl Frame {
         path
     }
 
+    /// Every box in tree order: a box, then the boxes layout made for its
+    /// inline content (line boxes and words, which point at it without being
+    /// in its child list), then its children. Words appended to the frame
+    /// during layout paint in their element's place, under whatever comes
+    /// after it in the tree.
+    pub(crate) fn paint_order(&self) -> Vec<usize> {
+        let n = self.nodes.len();
+        let mut linked = vec![false; n];
+        for i in 0..n {
+            for k in kids(&self.nodes, i) {
+                linked[k] = true;
+            }
+        }
+        let mut made: Vec<Vec<usize>> = vec![Vec::new(); n];
+        let mut roots = Vec::new();
+        for i in 0..n {
+            match self.nodes[i].parent {
+                Some(p) if !linked[i] => made[p].push(i),
+                None => roots.push(i),
+                Some(_) => {}
+            }
+        }
+        let mut order = Vec::with_capacity(n);
+        let mut stack: Vec<usize> = roots.into_iter().rev().collect();
+        while let Some(i) = stack.pop() {
+            order.push(i);
+            let kids_of: Vec<usize> = kids(&self.nodes, i).collect();
+            stack.extend(kids_of.into_iter().rev());
+            stack.extend(made[i].iter().rev().copied());
+        }
+        order
+    }
+
     /// The effective stacking level of a box (its nearest z-index).
     pub(crate) fn z_of(&self, mut i: usize, styles: &StyleStore) -> i32 {
         loop {

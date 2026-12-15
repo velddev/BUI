@@ -716,7 +716,7 @@ fn radius_px(c: &Computed, b: Bounds<f32>, vp: (f32, f32)) -> f32 {
 /// per logical pixel (for elements whose effects work on pixels).
 pub(crate) fn paint_frame(frame: &Frame, styles: &StyleStore, tc: &mut TextCache, p: &mut Painter,
                           vp: (f32, f32), scale: f32, app: &crate::window::App) {
-    let mut order: Vec<usize> = (0..frame.nodes.len()).collect();
+    let mut order: Vec<usize> = frame.paint_order();
     if frame.nodes.iter().any(|n| styles[n.style].z_index.is_some()) {
         order.sort_by_key(|&i| frame.z_of(i, styles)); // stable: tree order within a level
     }

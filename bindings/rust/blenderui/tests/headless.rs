@@ -1275,3 +1275,33 @@ fn a_tree_only_window_rebuilds_as_data_hears_its_listeners_and_never_lays_out() 
         }
     });
 }
+
+struct Covered;
+
+impl Render for Covered {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        body()
+            .m_0()
+            .relative()
+            .child(div().id("words").style("font-size: 20px; color: #000000; white-space: pre-wrap").child("MMMM WWWW MMMM WWWW MMMM"))
+            .child(div().id("cover").absolute().left(px(0.0)).top(px(0.0)).w(px(200.0)).h(px(100.0)).bg(rgb(0x00ff00)))
+    }
+}
+
+#[test]
+fn wrapped_words_paint_in_their_element_s_place_under_what_comes_after_it() {
+    Application::headless().run(|cx| {
+        let win = open(cx, 200.0, 100.0, Covered);
+        let id = win.id;
+        cx.draw(id);
+        let img = cx.draw(id);
+        let s = img.0 as f32 / 200.0;
+        let words = cx.element_bounds(id, "words").unwrap();
+        assert!(words.size.height > 20.0, "the words wrap onto line boxes: {words:?}");
+        let showing = (0..(words.size.height as usize).min(99))
+            .flat_map(|y| (0..200usize).map(move |x| (x, y)))
+            .filter(|&(x, y)| pixel(&img, (x as f32 * s) as usize, (y as f32 * s) as usize) != 0x00ff00)
+            .count();
+        assert_eq!(showing, 0, "no word shows through the box painted after it");
+    });
+}

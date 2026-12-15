@@ -31,7 +31,7 @@ pub use blenderui_vlist::{
     RowList, RowStyle, VecSource,
 };
 pub use blenderui_vlist::synth;
-pub use element::{chat_list, variable_list, VariableList};
+pub use element::{chat_list, variable_list, Anchored, VariableList};
 pub use state::{ListState, ViewInfo};
 
 /// The colors of the engine's current theme, for a list style's palette.

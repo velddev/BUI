@@ -290,3 +290,56 @@ fn shift_and_the_wheel_leave_the_list_where_it_is() {
         assert_ne!(offset(cx, &chat), before);
     });
 }
+
+struct Pinned {
+    chat: Chat,
+    item: usize,
+}
+
+impl Render for Pinned {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let pin = div().id("pin").w(px(40.0)).h(px(12.0)).bg(rgb(0xff0000)).into_any_element();
+        let anchored = vec![blenderui::vlist::Anchored { item: self.item, x: 10.0, y: 4.0, element: pin }];
+        body().m_0().child(div().w(px(700.0)).h(px(400.0)).child(chat_list(&self.chat).anchored(anchored)))
+    }
+}
+
+#[test]
+fn an_anchored_element_moves_with_its_item_in_the_frame_the_wheel_moves_it() {
+    run("dark", |cx| {
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds { origin: point(px(0.0), px(0.0)), size: size(px(700.0), px(400.0)) })),
+            ..Default::default()
+        };
+        let mut handle = None;
+        let win = cx
+            .open_window(opts, |_, cx| {
+                let o = Options { start_at_end: true, ..Options::default() };
+                let chat = cx.new(|cx| ListState::new(ChatList::from_messages(synth::messages(0, 200), theme_palette(), 700.0, 400.0, o), cx));
+                handle = Some(chat);
+                cx.new(|_| Pinned { chat, item: 197 })
+            })
+            .unwrap();
+        let (id, chat) = (win.id, handle.unwrap());
+        frame(cx, id);
+        let pinned = |cx: &mut App| {
+            let pin = cx.laid_out(id).into_iter().find(|b| b.id.as_deref() == Some("pin")).map(|b| (b.bounds.origin.y, b.clip));
+            let row = chat.read(cx).view.placed().iter().find(|p| p.item == 197).map(|p| p.y);
+            (pin, row)
+        };
+        let (Some((before, _)), Some(row)) = pinned(cx) else { panic!("the item and its element on screen") };
+        assert_eq!(before, row + 4.0);
+        for notch in 1..=3 {
+            cx.simulate_scroll(id, 300.0, 200.0, 1);
+            cx.draw(id);
+            match pinned(cx) {
+                (Some((y, clip)), Some(row)) => {
+                    assert_eq!(y, row + 4.0, "notch {notch}: the element sits on its item in the same frame");
+                    assert!(clip.is_some_and(|c| c.origin.y >= 0.0 && c.origin.y + c.size.height <= 400.0), "clipped to the list: {clip:?}");
+                }
+                (None, None) => {}
+                other => panic!("notch {notch}: the element and its item come and go together: {other:?}"),
+            }
+        }
+    });
+}

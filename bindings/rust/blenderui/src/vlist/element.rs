@@ -30,11 +30,23 @@ pub struct VariableList<S: ItemSource + 'static, P: Measurer + ItemPainter + 'st
     base: Div,
     on_item_click: Option<Listener<S, P>>,
     on_view_change: Option<Rc<dyn Fn(&ViewInfo)>>,
+    anchored: Vec<Anchored>,
+}
+
+/// An element that is part of an item's content: the list places it at
+/// `(x, y)` from the item's top, inside its own clipped box, in the same
+/// frame it lays the rows out (so it scrolls and clips with the painted
+/// text). Items not laid out this frame drop theirs.
+pub struct Anchored {
+    pub item: usize,
+    pub x: f32,
+    pub y: f32,
+    pub element: AnyElement,
 }
 
 /// The element for a list state.
 pub fn variable_list<S: ItemSource, P: Measurer + ItemPainter>(state: &Entity<ListState<S, P>>) -> VariableList<S, P> {
-    VariableList { state: *state, base: div().relative().overflow_hidden().size_full(), on_item_click: None, on_view_change: None }
+    VariableList { state: *state, base: div().relative().overflow_hidden().size_full(), on_item_click: None, on_view_change: None, anchored: Vec::new() }
 }
 
 /// A chat: a [`VariableList`] over a [`ChatList`] where a click selects a
@@ -49,6 +61,13 @@ impl<S: ItemSource, P: Measurer + ItemPainter> VariableList<S, P> {
     #[must_use]
     pub fn on_view_change(mut self, f: impl Fn(&ViewInfo) + 'static) -> Self {
         self.on_view_change = Some(Rc::new(f));
+        self
+    }
+
+    /// Elements carried by items (see [`Anchored`]).
+    #[must_use]
+    pub fn anchored(mut self, anchored: Vec<Anchored>) -> Self {
+        self.anchored = anchored;
         self
     }
 
@@ -68,17 +87,24 @@ impl<S: ItemSource, P: Measurer + ItemPainter> Styled for VariableList<S, P> {
 
 impl<S: ItemSource, P: Measurer + ItemPainter> IntoElement for VariableList<S, P> {
     fn into_any_element(self) -> AnyElement {
-        let VariableList { state, base, on_item_click, on_view_change } = self;
+        let VariableList { state, base, on_item_click, on_view_change, anchored } = self;
         let el = base.defer(move |window, cx, el| {
             let id = state.read(cx).id.clone();
             // the rows are laid out for the list's size: placed elsewhere this frame (the
             // first frame, a resize), the window lays the frame out once more before it paints
             let bounds = window.own_bounds(&id).unwrap_or_default();
             let scale = window.scale_factor();
-            let view = state.update(cx, |s, _| {
+            let (view, placed) = state.update(cx, |s, _| {
                 s.sync(bounds, scale, window);
-                s.take_view_change()
+                (s.take_view_change(), s.view.placed().iter().map(|p| (p.item, p.y)).collect::<Vec<_>>())
             });
+            let carried: Vec<Div> = anchored
+                .into_iter()
+                .filter_map(|a| {
+                    let (_, top) = placed.iter().find(|(item, _)| *item == a.item)?;
+                    Some(div().absolute().left(px(a.x)).top(px(top + a.y)).child(a.element))
+                })
+                .collect();
             if let (Some(f), Some(info)) = (&on_view_change, view) {
                 f(&info);
             }
@@ -145,7 +171,8 @@ impl<S: ItemSource, P: Measurer + ItemPainter> IntoElement for VariableList<S, P
                     div().absolute().left(px(0.0)).top(px(0.0)).w_full().h_full().child(
                         canvas_with(move |b, p, cx| state.read(cx).draw(b, p, scale)).size_full(),
                     ),
-                );
+                )
+                .children(carried);
         });
         AnyElement::Element(el)
     }
